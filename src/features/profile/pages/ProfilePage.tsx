@@ -16,6 +16,19 @@ import { uploadFile, validateImageFile } from "@/services/storageService";
 import { useAuth } from "@/context/AuthContext";
 import { DEFAULT_AVATAR } from "@/constants/avatars";
 
+/**
+ * Valida un celular peruano: exactamente 9 dígitos y empieza con 9.
+ * Devuelve el mensaje de error en español, o null si es válido.
+ */
+const validarTelefono = (valor: string): string | null => {
+  const telefono = valor.trim();
+  if (!telefono) return "El teléfono es obligatorio.";
+  if (!/^\d+$/.test(telefono)) return "Solo se permiten números, sin espacios ni símbolos.";
+  if (!telefono.startsWith("9")) return "El celular debe empezar con 9.";
+  if (telefono.length !== 9) return `El celular debe tener 9 dígitos (llevas ${telefono.length}).`;
+  return null;
+};
+
 export const ProfilePage: React.FC = () => {
   const { updateUserData } = useAuth();
   const fileInputRef = useRef<HTMLInputElement>(null);
@@ -71,7 +84,8 @@ export const ProfilePage: React.FC = () => {
   const nombreCompleto = `${perfil.nombres} ${perfil.apellidos}`.trim();
   const isNombresValid = formData.nombres.trim().length > 0;
   const isApellidosValid = formData.apellidos.trim().length > 0;
-  const isTelefonoValid = formData.telefono.trim().length >= 7;
+  const telefonoError = validarTelefono(formData.telefono);
+  const isTelefonoValid = telefonoError === null;
 
   const handleChange = (e: React.ChangeEvent<HTMLInputElement>) => {
     setFormData({ ...formData, [e.target.name]: e.target.value });
@@ -148,7 +162,7 @@ export const ProfilePage: React.FC = () => {
       return;
     }
     if (!isTelefonoValid) {
-      setError("Ingresa un número de teléfono válido (mínimo 7 dígitos).");
+      setError(telefonoError);
       return;
     }
 
@@ -315,14 +329,13 @@ export const ProfilePage: React.FC = () => {
               label="Teléfono"
               name="telefono"
               type="tel"
+              inputMode="numeric"
+              maxLength={9}
+              placeholder="987654321"
               value={formData.telefono}
               onChange={handleChange}
               icon={<Phone className="w-4 h-4" />}
-              error={
-                !isTelefonoValid && formData.telefono.length > 0
-                  ? "Mínimo 7 dígitos."
-                  : undefined
-              }
+              error={telefonoError ?? undefined}
             />
 
             <ImageUpload
