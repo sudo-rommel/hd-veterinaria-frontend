@@ -9,7 +9,7 @@ import {
   Trash2,
   Loader2,
 } from 'lucide-react';
-import { adminRolesService, RoleDTO } from '../services/adminRolesService';
+import { adminRolesService, RoleDTO, AdminUserDTO } from '../services/adminRolesService';
 
 export const availablePermissions = [
   'Gestionar propietarios',
@@ -39,8 +39,20 @@ const getRoleIcon = (roleName: string) => {
 
 export const AdminRolesPage: React.FC = () => {
   const [roles, setRoles] = useState<RoleDTO[]>([]);
+  const [users, setUsers] = useState<AdminUserDTO[]>([]);
+  const [userSearch, setUserSearch] = useState('');
   const [isLoading, setIsLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
+
+  const [isUserFormOpen, setIsUserFormOpen] = useState(false);
+  const [isCreatingUser, setIsCreatingUser] = useState(false);
+  const [newUserDni, setNewUserDni] = useState('');
+  const [newUserFirstName, setNewUserFirstName] = useState('');
+  const [newUserLastName, setNewUserLastName] = useState('');
+  const [newUserEmail, setNewUserEmail] = useState('');
+  const [newUserPassword, setNewUserPassword] = useState('');
+  const [newUserRoleId, setNewUserRoleId] = useState('');
+  const [updatingUserId, setUpdatingUserId] = useState<string | null>(null);
 
   const [isFormOpen, setIsFormOpen] = useState(false);
   const [isSubmitting, setIsSubmitting] = useState(false);
@@ -52,9 +64,17 @@ export const AdminRolesPage: React.FC = () => {
     setIsLoading(true);
     setError(null);
     try {
-      const data = await adminRolesService.listar();
+      const [rolesData, usersData] = await Promise.all([
+        adminRolesService.listar(),
+        adminRolesService.listarUsuarios().catch(() => [] as AdminUserDTO[]),
+      ]);
       // Ocultar rol redundante ROLE_OWNER para mantener solo ROLE_PROPIETARIO
-      setRoles(data.filter((r) => r.name !== 'ROLE_OWNER' && r.name !== 'OWNER'));
+      const filteredRoles = rolesData.filter((r) => r.name !== 'ROLE_OWNER' && r.name !== 'OWNER');
+      setRoles(filteredRoles);
+      setUsers(usersData);
+      if (filteredRoles.length > 0 && !newUserRoleId) {
+        setNewUserRoleId(filteredRoles[0].id);
+      }
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Error al cargar los roles.');
     } finally {
@@ -135,6 +155,61 @@ export const AdminRolesPage: React.FC = () => {
   };
 
   const isRoleCustom = (name: string) => !PROTECTED_ROLES.includes(name.toUpperCase());
+
+  const handleCreateUser = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!newUserDni.trim() || !newUserFirstName.trim() || !newUserLastName.trim() || !newUserEmail.trim() || !newUserPassword.trim() || !newUserRoleId) {
+      return;
+    }
+    setIsCreatingUser(true);
+    try {
+      const created = await adminRolesService.crearUsuario({
+        dni: newUserDni.trim(),
+        firstName: newUserFirstName.trim(),
+        lastName: newUserLastName.trim(),
+        email: newUserEmail.trim(),
+        password: newUserPassword,
+        roleId: newUserRoleId,
+      });
+      setUsers((prev) => [created, ...prev]);
+      setNewUserDni('');
+      setNewUserFirstName('');
+      setNewUserLastName('');
+      setNewUserEmail('');
+      setNewUserPassword('');
+      setIsUserFormOpen(false);
+    } catch (err) {
+      alert(err instanceof Error ? err.message : 'Error al crear el usuario.');
+    } finally {
+      setIsCreatingUser(false);
+    }
+  };
+
+  const handleAssignUserRole = async (userId: string, roleId: string) => {
+    setUpdatingUserId(userId);
+    try {
+      const updated = await adminRolesService.asignarRolUsuario(userId, roleId);
+      setUsers((prev) =>
+        prev.map((u) =>
+          u.id === userId ? { ...u, roleId: updated.roleId, roleName: updated.roleName } : u
+        )
+      );
+    } catch (err) {
+      alert(err instanceof Error ? err.message : 'Error al asignar el rol.');
+    } finally {
+      setUpdatingUserId(null);
+    }
+  };
+
+  const filteredUsers = users.filter((u) => {
+    const q = userSearch.trim().toLowerCase();
+    if (!q) return true;
+    return (
+      `${u.firstName} ${u.lastName}`.toLowerCase().includes(q) ||
+      u.email.toLowerCase().includes(q) ||
+      u.dni.toLowerCase().includes(q)
+    );
+  });
 
   return (
     <div className="flex flex-col gap-6">
@@ -374,6 +449,171 @@ export const AdminRolesPage: React.FC = () => {
             })}
           </div>
         )}
+      </div>
+
+      {/* Gestión de Usuarios y Asignación de Roles */}
+      <div className="rounded-2xl bg-white p-6 shadow-sm border border-slate-200">
+        <div className="flex flex-wrap items-center justify-between gap-4 mb-5">
+          <div>
+            <h2 className="text-lg font-bold text-slate-800">
+              Usuarios y Asignación de Roles
+            </h2>
+            <p className="mt-1 text-sm text-slate-500">
+              Crea usuarios (administradores, veterinarios o propietarios) y asigna o cambia su rol en tiempo real.
+            </p>
+          </div>
+
+          <button
+            type="button"
+            onClick={() => setIsUserFormOpen((v) => !v)}
+            className="flex items-center gap-2 rounded-lg bg-emerald-600 px-4 py-2 text-sm font-medium text-white transition hover:bg-emerald-700"
+          >
+            <Plus size={18} />
+            {isUserFormOpen ? 'Cerrar formulario' : 'Nuevo usuario'}
+          </button>
+        </div>
+
+        {isUserFormOpen && (
+          <form onSubmit={(e) => void handleCreateUser(e)} className="mb-6 rounded-xl border border-slate-200 bg-slate-50 p-4">
+            <h3 className="text-sm font-bold text-slate-700 mb-3">Registrar nuevo usuario</h3>
+            <div className="grid gap-3 md:grid-cols-3">
+              <input
+                type="text"
+                placeholder="DNI"
+                value={newUserDni}
+                onChange={(e) => setNewUserDni(e.target.value)}
+                required
+                className="rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm outline-none focus:border-slate-400"
+              />
+              <input
+                type="text"
+                placeholder="Nombre"
+                value={newUserFirstName}
+                onChange={(e) => setNewUserFirstName(e.target.value)}
+                required
+                className="rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm outline-none focus:border-slate-400"
+              />
+              <input
+                type="text"
+                placeholder="Apellido"
+                value={newUserLastName}
+                onChange={(e) => setNewUserLastName(e.target.value)}
+                required
+                className="rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm outline-none focus:border-slate-400"
+              />
+              <input
+                type="email"
+                placeholder="Correo electrónico"
+                value={newUserEmail}
+                onChange={(e) => setNewUserEmail(e.target.value)}
+                required
+                className="rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm outline-none focus:border-slate-400"
+              />
+              <input
+                type="password"
+                placeholder="Contraseña (mín. 6 caracteres)"
+                value={newUserPassword}
+                onChange={(e) => setNewUserPassword(e.target.value)}
+                minLength={6}
+                required
+                className="rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm outline-none focus:border-slate-400"
+              />
+              <select
+                value={newUserRoleId}
+                onChange={(e) => setNewUserRoleId(e.target.value)}
+                required
+                className="rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm outline-none focus:border-slate-400"
+              >
+                {roles.map((r) => (
+                  <option key={r.id} value={r.id}>
+                    {r.name}
+                  </option>
+                ))}
+              </select>
+            </div>
+            <div className="mt-3 flex justify-end gap-2">
+              <button
+                type="button"
+                onClick={() => setIsUserFormOpen(false)}
+                className="rounded-lg border border-slate-200 bg-white px-4 py-2 text-sm font-medium text-slate-600 hover:bg-slate-100"
+              >
+                Cancelar
+              </button>
+              <button
+                type="submit"
+                disabled={isCreatingUser}
+                className="rounded-lg bg-slate-800 px-4 py-2 text-sm font-medium text-white hover:bg-slate-700 disabled:opacity-50"
+              >
+                {isCreatingUser ? 'Creando...' : 'Crear usuario'}
+              </button>
+            </div>
+          </form>
+        )}
+
+        <div className="mb-4">
+          <input
+            type="text"
+            placeholder="Buscar usuario por nombre, correo o DNI..."
+            value={userSearch}
+            onChange={(e) => setUserSearch(e.target.value)}
+            className="w-full max-w-md rounded-lg border border-slate-200 px-3 py-2 text-sm outline-none focus:border-slate-400"
+          />
+        </div>
+
+        <div className="overflow-x-auto">
+          <table className="w-full text-left text-sm">
+            <thead>
+              <tr className="border-b border-slate-200 text-xs uppercase text-slate-500">
+                <th className="py-3 px-2">Usuario</th>
+                <th className="py-3 px-2">DNI</th>
+                <th className="py-3 px-2">Correo</th>
+                <th className="py-3 px-2">Estado</th>
+                <th className="py-3 px-2">Rol Asignado</th>
+              </tr>
+            </thead>
+            <tbody className="divide-y divide-slate-100">
+              {filteredUsers.map((user) => (
+                <tr key={user.id} className="hover:bg-slate-50">
+                  <td className="py-3 px-2 font-medium text-slate-800">
+                    {user.firstName} {user.lastName}
+                  </td>
+                  <td className="py-3 px-2 text-slate-600">{user.dni}</td>
+                  <td className="py-3 px-2 text-slate-600">{user.email}</td>
+                  <td className="py-3 px-2">
+                    <span
+                      className={`inline-flex rounded-full px-2.5 py-0.5 text-xs font-medium ${
+                        user.active ? 'bg-emerald-100 text-emerald-700' : 'bg-slate-100 text-slate-500'
+                      }`}
+                    >
+                      {user.active ? 'Activo' : 'Inactivo'}
+                    </span>
+                  </td>
+                  <td className="py-3 px-2">
+                    <select
+                      value={user.roleId || ''}
+                      disabled={updatingUserId === user.id}
+                      onChange={(e) => void handleAssignUserRole(user.id, e.target.value)}
+                      className="rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-medium text-slate-700 outline-none focus:border-slate-400 disabled:opacity-50"
+                    >
+                      {roles.map((r) => (
+                        <option key={r.id} value={r.id}>
+                          {r.name}
+                        </option>
+                      ))}
+                    </select>
+                  </td>
+                </tr>
+              ))}
+              {filteredUsers.length === 0 && (
+                <tr>
+                  <td colSpan={5} className="py-6 text-center text-slate-400">
+                    No se encontraron usuarios.
+                  </td>
+                </tr>
+              )}
+            </tbody>
+          </table>
+        </div>
       </div>
     </div>
   );
